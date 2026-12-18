@@ -4,7 +4,8 @@
   "description": "Мобильный онлайн-файтинг 1v1: авторитетный Node.js + WebSocket сервер, Canvas-клиент",
   "main": "server/index.js",
   "scripts": {
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18"

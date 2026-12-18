@@ -29,9 +29,23 @@ export function pickArenaScene() {
   sceneIdx = Math.floor(Math.random() * n);
 }
 
+// Масштабирование фона и градиенты нужны только при движении камеры,
+// смене сцены или размера экрана. Храним один кадр в физическом разрешении.
+let backdrop;
 export function drawArena(ctx, v) {
-  if (bg.ready) return drawSpriteArena(ctx, v);
-  return drawProceduralArena(ctx, v);
+  if (!bg.ready) return drawProceduralArena(ctx, v);
+  const { w, h, dpr, scale, camX } = v;
+  const key = [sceneIdx, w, h, dpr, scale, camX].join('/');
+  if (backdrop?.key !== key) {
+    const layer = backdrop?.canvas || document.createElement('canvas');
+    if (layer.width !== ctx.canvas.width) layer.width = ctx.canvas.width;
+    if (layer.height !== ctx.canvas.height) layer.height = ctx.canvas.height;
+    const buffer = layer.getContext('2d');
+    buffer.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawSpriteArena(buffer, v);
+    backdrop = { key, canvas: layer };
+  }
+  ctx.drawImage(backdrop.canvas, 0, 0, w, h);
 }
 
 /* Арена из статичного изображения (assets/bg/scene-*.png). Картинка целиком

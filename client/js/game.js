@@ -16,6 +16,7 @@ export class Game {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.views = [new FighterView(0), new FighterView(1)];
+    this.contacts = [];
     this.snaps = [];
     this.myIdx = -1;
     this.myDir = 0;
@@ -26,7 +27,12 @@ export class Game {
     this.readyAtLocal = 0;
     this.onCooldown = null; // колбэк для индикатора на кнопке
 
-    loadSprites(); // спрайты подхватятся к старту матча; иначе — процедурный рендер
+    loadSprites().then(ready => {
+      // Если игроки быстро ввели код, атласы могут прийти во время отсчёта.
+      if (ready && this.active && this.phase === 'countdown') {
+        this.views = [new SpriteFighter(0), new SpriteFighter(1)];
+      }
+    });
 
     this._lastT = performance.now();
     this._resize();
@@ -49,7 +55,10 @@ export class Game {
     this.snaps = [];
     this.myDir = 0;
     this.predX = null;
+    this.contacts.length = 0;
     this.phase = 'countdown';
+    this.camX = ARENA_W / 2;
+    this.scale = null;
     this.active = true;
     this.readyAtLocal = 0;
     pickArenaScene(); // задник случайно меняется от матча к матчу
@@ -70,12 +79,24 @@ export class Game {
 
   onEvent(msg) {
     const now = performance.now();
-    if (msg.k === 'hit') {
-      const y = -118; // высота груди в мировых координатах
-      fx.burst(msg.x, y, msg.ko ? 1.6 : 1);
-      fx.addShake(msg.ko ? 22 : 12);
-      fx.hitStop(msg.ko ? 150 : 85);
-      this.views[msg.victim].flash();
+    if (msg.k === 'attack') {
+      this.views[msg.i].startAttack?.(now);
+    } else if (msg.k === 'whiff' || msg.k === 'hit') {
+      const attacker = msg.k === 'hit' ? 1 - msg.victim : msg.i;
+      const at = this.views[attacker].contactTime?.(now) ?? now;
+      this.contacts.push({ at, attacker, msg });
+    }
+  }
+
+  _applyContacts(now) {
+    while (this.contacts.length && this.contacts[0].at <= now) {
+      const { attacker, msg } = this.contacts.shift();
+      this.views[attacker].contact?.(now, msg.ko);
+      if (msg.k === 'hit') {
+        const victim = this.views[msg.victim];
+        victim.flash(now, msg.ko);
+        fx.burst(victim.x + victim.facing * 21, -118, msg.ko);
+      }
     }
   }
 
@@ -94,7 +115,7 @@ export class Game {
     if (!snaps.length) return null;
     const latest = snaps[snaps.length - 1];
     const rt = now - INTERP_DELAY;
-    let s0 = latest, s1 = latest, alpha = 0;
+    let s0 = snaps[0], s1 = snaps[0], alpha = 0;
     for (let i = snaps.length - 1; i > 0; i--) {
       if (snaps[i - 1].rt <= rt) {
         s0 = snaps[i - 1];
@@ -112,56 +133,54 @@ export class Game {
   _frame(t) {
     requestAnimationFrame((t2) => this._frame(t2));
     const now = performance.now();
-    let dt = Math.min(0.05, (now - this._lastT) / 1000);
+    const dt = Math.min(0.05, (now - this._lastT) / 1000);
     this._lastT = now;
 
     if (!this.active) return;
-    if (fx.frozen) return; // hit-stop: держим предыдущий кадр
 
     const sample = this._sample(now);
-    if (sample) {
-      const latest = sample.latest;
-      for (let i = 0; i < 2; i++) {
-        const p = latest.p[i];
-        // дуга удара — в момент перехода в фазу strike
-        if (p.st === 'strike' && this.views[i].st !== 'strike') {
-          fx.slash(sample.x[i] + p.f * 110, -120, p.f);
-        }
-        this.views[i].setState(p.st, now);
-        this.views[i].facing = p.f;
-        this.views[i].x = sample.x[i];
-      }
+    if (!sample) return;
 
-      // предсказание собственного X: ввод применяется сразу, сервер мягко корректирует
-      const meIdx = this.myIdx;
-      if (meIdx >= 0) {
-        const meSrv = latest.p[meIdx];
-        const srvX = sample.x[meIdx];
-        if (this.predX === null) this.predX = srvX;
-        const canMove = this.phase === 'fighting' && (meSrv.st === 'idle' || meSrv.st === 'walk');
-        if (canMove) this.predX += this.myDir * MOVE_SPEED * dt;
-        this.predX = Math.max(WALL_PAD, Math.min(ARENA_W - WALL_PAD, this.predX));
-        const oppX = sample.x[1 - meIdx];
-        if (Math.abs(this.predX - oppX) < BODY_BLOCK) {
-          this.predX = oppX + Math.sign(this.predX - oppX || (meIdx === 0 ? -1 : 1)) * BODY_BLOCK;
-        }
-        // сведение с сервером
-        const diff = srvX - this.predX;
-        if (Math.abs(diff) > 90) this.predX = srvX;
-        else this.predX += diff * Math.min(1, dt * 4);
-        this.views[meIdx].x = this.predX;
-      }
+    const latest = sample.latest;
+    for (let i = 0; i < 2; i++) {
+      const p = latest.p[i];
+      this.views[i].setState(p.st, now);
+      this.views[i].facing = p.f;
+      this.views[i].x = sample.x[i];
     }
 
-    for (const view of this.views) view.update(dt, now / 1000);
+    // предсказание собственного X: ввод применяется сразу, сервер мягко корректирует
+    const meIdx = this.myIdx;
+    if (meIdx >= 0) {
+      const meSrv = latest.p[meIdx];
+      // Интерполяция соперника идёт с задержкой. Для коррекции своего
+      // бойца нужна последняя позиция, иначе при остановке его тянет назад.
+      const srvX = meSrv.x;
+      if (this.predX === null) this.predX = srvX;
+      const canMove = this.phase === 'fighting' && (meSrv.st === 'idle' || meSrv.st === 'walk');
+      if (canMove) this.predX += this.myDir * MOVE_SPEED * dt;
+      const diff = srvX - this.predX;
+      const rate = canMove && this.myDir ? 4 : 22;
+      this.predX += diff * (1 - Math.exp(-rate * dt));
+      this.predX = Math.max(WALL_PAD, Math.min(ARENA_W - WALL_PAD, this.predX));
+      const oppX = sample.x[1 - meIdx];
+      if (Math.abs(this.predX - oppX) < BODY_BLOCK) {
+        this.predX = oppX + Math.sign(this.predX - oppX || (meIdx === 0 ? -1 : 1)) * BODY_BLOCK;
+      }
+      this.views[meIdx].x = this.predX;
+    }
+
+    const gap = Math.abs(this.views[0].x - this.views[1].x);
+    for (const view of this.views) view.update(dt, now / 1000, gap);
     fx.update(dt);
+    this._applyContacts(now);
 
     if (this.onCooldown) this.onCooldown(Math.max(0, this.readyAtLocal - now), ATTACK_COOLDOWN);
 
-    this._draw(now / 1000);
+    this._draw(now / 1000, dt);
   }
 
-  _draw(t) {
+  _draw(t, dt) {
     const { ctx, w, h, dpr } = this;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
@@ -170,7 +189,7 @@ export class Game {
     const needW = Math.max(600, sep + 340);
     const targetScale = Math.min(h / 720, w / needW);
     if (!this.scale) this.scale = targetScale;
-    this.scale += (targetScale - this.scale) * 0.04;
+    this.scale += (targetScale - this.scale) * (1 - Math.exp(-2.45 * dt));
     const scale = this.scale;
     const groundY = h * 0.8;
     const midX = (this.views[0].x + this.views[1].x) / 2;
@@ -179,16 +198,15 @@ export class Game {
     if (ARENA_W > visHalf * 2) {
       camTarget = Math.max(visHalf, Math.min(ARENA_W - visHalf, midX));
     }
-    this.camX += (camTarget - this.camX) * 0.06;
+    this.camX += (camTarget - this.camX) * (1 - Math.exp(-3.7 * dt));
 
     // линия боя лежит в глубине помоста, а не на его верхней кромке
     const fightY = groundY + (h - groundY) * 0.38;
 
+    drawArena(ctx, { w, h, camX: this.camX, scale, groundY, t, dpr });
     const [shx, shy] = fx.shakeOffset();
     ctx.save();
     ctx.translate(shx, shy);
-
-    drawArena(ctx, { w, h, camX: this.camX, scale, groundY, t });
 
     // мировые координаты: (0,0) — точка на линии боя в позиции camX
     ctx.translate(w / 2 - this.camX * scale, fightY);
@@ -204,8 +222,9 @@ export class Game {
       ctx.stroke();
     }
 
-    // дальний боец рисуется первым (перекрытие ближним)
-    const order = this.views[0].x <= this.views[1].x ? [0, 1] : [1, 0];
+    // Меч атакующего проходит перед корпусом соперника, в том числе при КО.
+    const leftAttacks = ['windup', 'strike', 'recover', 'win'].includes(this.views[0].st);
+    const order = leftAttacks ? [1, 0] : [0, 1];
     for (const i of order) this.views[i].draw(ctx, t);
 
     fx.draw(ctx);

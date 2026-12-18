@@ -146,6 +146,7 @@ net.on('state', (msg) => {
 });
 
 net.on('ev', (msg) => {
+  game.onEvent(msg);
   switch (msg.k) {
     case 'go':
       ui.announce('БОЙ!', 900);
@@ -156,7 +157,6 @@ net.on('ev', (msg) => {
       sfx.whoosh();
       break;
     case 'hit':
-      game.onEvent(msg);
       if (msg.ko) sfx.ko(); else sfx.hit();
       if (msg.ko) ui.announce('НОКАУТ!', 1300);
       break;
