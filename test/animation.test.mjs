@@ -123,3 +123,29 @@ for (const oni of [false, true]) {
     }
   });
 }
+
+test('Oni keeps the curved edge clear of the platform throughout a fall', () => {
+  const state = createState();
+  takeHit(state, 0, true, true);
+  for (let t=0; t<=FALL_MS; t+=2) {
+    const { pose } = poseAt(state, t, true);
+    const angle = pose[7] * Math.PI / 180;
+    // The broadest part of the blade reaches the floor before its tip.
+    const bottom = pose[6] + 94*Math.sin(angle) - 32*Math.cos(angle);
+    assert.ok(bottom <= 0, 'blade at ' + t + 'ms');
+  }
+});
+
+test('Ronin smoothly raises his lowered guard while closing distance', () => {
+  const state = createState();
+  const far = poseAt(state, 0, false).pose;
+  assert.ok(far[5] < 5 && far[7] > -22);
+  let prev = tip(far, false);
+  for (let i=1; i<=60; i++) {
+    advance(state, 2, 1/120, 1, true, Math.max(112, 220-i*2));
+    const point = tip(poseAt(state, i*1000/120, false).pose, false);
+    assert.ok(Math.hypot(point[0]-prev[0],point[1]-prev[1]) < 8);
+    prev = point;
+  }
+  assert.ok(prev[0] < 80);
+});

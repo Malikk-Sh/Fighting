@@ -1,25 +1,27 @@
-// Прямоугольники атласа в единицах рисунка — x, y, ширина, высота, точка вращения x/y.
+// Координаты в единицах рисунка. У каждого фрагмента есть собственная
+// точка вращения. Формат [x, y, ширина, высота, ось X, ось Y].
 export const scale = 4;
 export const parts = {
-  body: [0, 0, 64, 88, 32, 74],
-  head: [64, 0, 80, 80, 36, 64],
-  coat: [144, 0, 80, 88, 54, 10],
-  thigh: [224, 0, 48, 80, 24, 16],
-  shin: [272, 0, 40, 72, 20, 13],
-  sleeve: [0, 88, 52, 68, 26, 17],
-  glove: [52, 88, 32, 54, 16, 11],
-  hand: [84, 88, 24, 24, 12, 12],
-  boot: [84, 112, 44, 32, 14, 19],
-  tasset: [128, 88, 48, 74, 24, 10],
-  belt: [176, 88, 60, 36, 30, 22],
-  collar: [180, 124, 54, 32, 27, 21],
-  sash: [236, 88, 72, 74, 34, 10],
-  sword: [0, 163, 144, 28, 21, 14],
-  tail: [0, 191, 128, 21, 108, 10],
-  hair: [148, 163, 100, 50, 86, 19],
-  scarf: [0, 212, 136, 68, 122, 25],
-  ribbon: [142, 214, 106, 58, 98, 22],
-  claw: [248, 214, 44, 40, 14, 19]
+  body:       [  0,   0, 96, 96, 48, 82],
+  head:       [ 96,   0, 96, 96, 42, 70],
+  sleeve:     [192,   0, 68, 84, 34, 24],
+  farSleeve:  [260,   0, 76, 96, 38, 24],
+  glove:      [336,   0, 60, 78, 30, 18],
+  coat:       [  0,  96,124,108, 91, 17],
+  thigh:      [124,  96, 80, 96, 40, 20],
+  shin:       [204,  96, 74, 96, 37, 22],
+  boot:       [278,  96, 58, 52, 20, 34],
+  rearBoot:   [278, 148, 58, 52, 26, 34],
+  farGlove:   [336,  96, 60, 78, 30, 18],
+  sword:      [  0, 204,160, 54, 32, 34],
+  belt:       [160, 204,100, 54, 46, 24],
+  hand:       [260, 204, 40, 40, 20, 20],
+  farHand:    [300, 204, 40, 40, 20, 20],
+  claw:       [340, 204, 56, 48, 20, 24],
+  hair:       [  0, 258,110,102, 91, 44],
+  ribbon:     [110, 258,118, 94,100, 45],
+  sash:       [228, 258, 88,100, 44, 18],
+  tasset:     [316, 258, 84,100, 42, 16]
 };
 
 const RAD = Math.PI / 180;
@@ -51,7 +53,7 @@ const cut = [
   [610, 1, -86, 13, 6, 24, -85, -28],
   [690, ...guard.slice(1)]
 ];
-const oniGuard = [0, -2, -92, 9, 6, -38, -92, -219, 64, -100];
+const oniGuard = [0, -2, -92, 9, 6, -57, -81, -210, 72, -90];
 const cleave = [
   oniGuard,
   [78, -8, -89, -2, 1, -51, -131, -204, 70, -119],
@@ -217,7 +219,7 @@ export function poseAt(state, now, oni) {
   const rise = (1.75*breath + walk * (6 + 2.4*step)) * neutral;
   pose = pose.slice();
   pose[1] += walk*2*neutral;
-  pose[2] += rise;
+  pose[2] += rise - 9*fallen;
   pose[3] += (breath + walk*9) * neutral;
   pose[4] += (breath*1.6 + walk*5) * neutral;
   pose[5] += (breath*1.2 + walk*4) * neutral;
@@ -227,11 +229,17 @@ export function poseAt(state, now, oni) {
     pose[9] += rise;
   } else {
     const guardWeight = winning ? 1 - clamp(win/95) : neutral;
-    pose[7] -= state.close * 24 * guardWeight;
+    // На дистанции катана опущена к поясу, вблизи боец поднимает гарду.
+    const low = (1 - state.close) * guardWeight;
+    pose[5] -= low * 21;
+    pose[6] += low * 10;
+    pose[7] += low * 23 - state.close * 24 * guardWeight;
   }
   // При возврате меча в стойку и при падении держим остриё над настилом.
   const tipY = rotate([pose[5], pose[6]], pose[7], oni ? 114 : 112, oni ? -11 : -9)[1];
-  pose[6] -= Math.max(0, tipY + 2);
+  // У широкого клинка Они при падении настила первой касается спинка.
+  const spineY = oni ? rotate([pose[5], pose[6]], pose[7], 94, -32)[1] : tipY;
+  pose[6] -= Math.max(0, tipY + 2, spineY + 1);
   return { pose, walk, fallen, attack };
 }
 
@@ -247,23 +255,38 @@ export function footAt(stride, walk, front, fallen) {
   ];
 }
 
-// Обратная кинематика для плеча и предплечья или бедра и голени.
-// Знак задаёт направление сгиба в локальных координатах бойца.
-function joint([x,y], [u,v], upper, lower, bend) {
+// Обратная кинематика ноги. Точка опоры задаёт положение колена.
+function kneeAt([x,y], [u,v], upper, lower) {
   const dx=u-x, dy=v-y;
   const length = Math.max(0.001, Math.hypot(dx,dy));
   const along = (upper*upper - lower*lower + length*length) / (2*length);
   // При почти прямой конечности ограничиваем скорость разгибания сустава.
   const square = Math.max(0, upper*upper - along*along);
-  const offset = bend * (square < 64 ? square * (192-square) / 1024 : Math.sqrt(square));
+  const offset = -(square < 64 ? square * (192-square) / 1024 : Math.sqrt(square));
   return [x + (along*dx - offset*dy)/length, y + (along*dy + offset*dx)/length];
+}
+
+// При замахе в проекции кисть может пересечь плечо. Дальнее плечо
+// Ронина уходит в глубину, локоть остаётся снаружи, пока меч над головой.
+// Остальные руки сгибаются поперёк линии плечо–кисть, с поправкой на глубину.
+function elbowAt([x,y], [u,v], outside) {
+  const dx = u-x, dy = v-y;
+  const reach = Math.hypot(dx, dy);
+  const bend = 33 * clamp(1 - (reach / 74)**2);
+  const elbowX = x + dx * 0.52, elbowY = y + dy * 0.52;
+  if (outside) {
+    const forward = ease(clamp((dx + 2)/28));
+    return [elbowX + bend*mix(0.9, -0.15, forward), elbowY + bend*mix(0.37, 0.82, forward)];
+  }
+  const offset = bend / Math.hypot(reach, 21);
+  return [elbowX - dy*offset, elbowY + dx*offset];
 }
 
 export function draw(ctx, atlas, state, now, oni) {
   const { pose, walk, fallen, attack } = poseAt(state, now, oni);
   const [, hx, hy, torso, head, gx, gy, blade, clawX, clawY] = pose;
   const hips = [hx,hy], grip = [gx,gy];
-  const neck = rotate(hips, torso, 3,-63);
+  const neck = rotate(hips, torso, 3 - 6*fallen,-63);
   const wind = (Math.sin(now*0.005)*4 + Math.sin(now*0.008)*2) * (1-fallen);
   const flare = (walk * 12 + Math.max(0, torso - 10) * 0.6) * (1-fallen);
 
@@ -284,52 +307,78 @@ export function draw(ctx, atlas, state, now, oni) {
     return angle;
   }
 
+  // Край ткани собирается между поясом и настилом по мере падения.
+  // Сжимаем только вертикальную проекцию, оставляя шарнир у пояса.
+  function drape(name, angle, reach) {
+    ctx.save();
+    ctx.translate(...hips);
+    ctx.scale(1, clamp((-hy-2)/reach));
+    sprite(name, [0,0], angle);
+    ctx.restore();
+  }
+
   function leg(front) {
     const hip = rotate(hips, torso*0.3, front ? 9 : -9, 0);
     const foot = footAt(state.stride, walk, front, fallen);
-    const knee = joint(hip, foot, 47, 45, -1);
+    const knee = kneeAt(hip, foot, 47, 45);
     const lift = (-9 - foot[1])/15;
-    sprite('boot', foot, lift*12 - fallen*12);
-    link('shin', knee, foot, 43);
+    sprite(front ? 'boot' : 'rearBoot', foot, lift*12 - fallen*7);
+    if (oni) {
+      link('shin', knee, foot, 43);
+    } else {
+      // Широкая штанина тянется за щиколоткой, но подол остаётся
+      // параллелен настилу до падения, даже при длинном выпаде.
+      const dx = (foot[0]-knee[0])/43;
+      const dy = (foot[1]-knee[1])/43;
+      ctx.save();
+      ctx.translate(...knee);
+      ctx.transform(mix(1, dy, fallen), -dx*(0.16 + fallen*0.65), dx, dy, 0, 0);
+      sprite('shin', [0,0]);
+      ctx.restore();
+    }
     return link('thigh', hip, knee, 44);
   }
 
   function arm(front) {
-    const shoulder = rotate(hips, torso, front ? 14 : -14,-51);
+    const shoulder = front
+      ? rotate(hips, torso, mix(oni ? 22 : 19, 10, fallen), -43)
+      : rotate(hips, torso, mix(oni ? -25 : -20, -12, fallen), -47);
     const hand = front && oni ? [clawX,clawY] : rotate(grip, blade, oni ? 0 : front ? 8 : -6, 0);
-    const elbow = joint(shoulder, hand, 35, 32, 1);
+    const elbow = elbowAt(shoulder, hand, front && !oni);
     elbow[1] = Math.min(elbow[1], -19);
-    link('sleeve', shoulder, elbow, 34);
-    link('glove', elbow, hand, 30);
-    return hand;
+    if (front) {
+      // У Они предплечье выходит из-под манжеты. У Ронина оно проходит
+      // перед поясом, поэтому рисуем его позже, вместе со второй рукой.
+      if (oni) link('farGlove', elbow, hand, 30);
+      link('farSleeve', shoulder, elbow, 34 + (oni ? 14*fallen : 0));
+    } else {
+      link('sleeve', shoulder, elbow, 34);
+      link('glove', elbow, hand, 30);
+    }
+    return { hand, elbow };
   }
 
   // Дальняя рука у Они свободна, Ронин держит меч двумя руками.
-  const knot = rotate(neck, head, -12, -21);
-  if (oni) {
-    sprite('scarf', knot, -21 + wind + flare + 37*fallen, 0.9, 1-fallen*0.5);
-    sprite('hair', knot, -7 - wind + flare + fallen*28);
-    sprite('hair', knot, -36 + wind + flare + fallen*60, 0.96, 0.72);
-  } else {
-    sprite('ribbon', knot, -12 - wind + flare + fallen*34, 1, 0.72);
-    sprite('tail', knot, -3 + wind + flare + fallen*28);
-  }
-  sprite('coat', hips, 10 + flare + wind*0.4 + fallen*48, 1, 1-fallen*0.65);
+  const knot = rotate(neck, head, oni ? -6 : -5, oni ? -19 : -16);
+  sprite('hair', knot, -wind + flare + fallen*41, 1, 1-fallen*0.52);
+  sprite('ribbon', knot, 0.7*wind + flare + fallen*21);
   const frontLeg = leg(true);
-  const farHand = arm(true);
+  const { hand: farHand, elbow: farElbow } = arm(true);
   if (oni) sprite('claw', farHand, -16 + torso*0.8 - fallen*10);
   const thigh = leg(false);
-  sprite('tasset', rotate(hips, torso, 9, -2), frontLeg*0.7 - fallen*16, 1, 1.08);
-  sprite('tasset', rotate(hips, torso, -11, -2), thigh*0.65 + flare*0.5 + 9 - fallen*27, 1.05, 1.11);
-  sprite('body', hips, torso);
+  drape('tasset', frontLeg*0.30 - fallen*16, 76);
+  const coatAngle = 0.15*thigh + flare*0.4 + wind*0.35 - fallen*63;
+  const reach = (oni ? 92 : 82) + 15*Math.sin(Math.PI*fallen);
+  drape('coat', coatAngle, reach);
+  sprite('body', hips, torso, 1-fallen*(oni ? 0.32 : 0.18));
   sprite('sash', rotate(hips,torso,7,-4), wind + flare - 11 - fallen*84);
-  sprite('belt', hips, torso*0.5);
+  sprite('belt', hips, torso*(0.5 - 0.5*fallen));
   sprite('head', neck, head);
-  if (oni) sprite('collar', rotate(neck,torso,7,10), torso + 4, 0.88, 0.68);
-  const nearHand = arm(false);
+  if (!oni) link('farGlove', farElbow, farHand, 30);
+  const { hand: nearHand } = arm(false);
   if (attack > 145 && attack < 366) trail(ctx, attack, oni);
   sprite('sword', grip, blade);
-  if (!oni) sprite('hand', farHand, blade);
+  if (!oni) sprite('farHand', farHand, blade);
   sprite('hand', nearHand, blade);
 }
 
