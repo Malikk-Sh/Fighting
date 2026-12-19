@@ -81,7 +81,7 @@ button svg {pointer-events:none}
 #input-code {width:100%;height:100%;min-width:0;text-align:center;user-select:text;letter-spacing:.21em;font:700 clamp(19px,3.8vh,42px)/1 var(--heading);border:1.5px solid var(--ink);border-right:0;}
 #input-code::placeholder {font:600 clamp(13px,min(1.4vw,2.1vh),23px)/1 Manrope,sans-serif;color:#52483f;letter-spacing:0;}
 #menu-error {position:absolute;top:calc(100% + 1vh);width:105%;font-size:.92em;color:#942517;}
-.key-guide,.attack-hint,.keys,#stick-hint {display:flex;align-items:center;gap:.35rem;}
+.key-guide {display:flex;align-items:center;gap:.35rem;}
 .key-guide {position:absolute;bottom:max(3.35vh,env(safe-area-inset-bottom));left:var(--x);font-size:.83em;color:#554b3d;}
 kbd {font:inherit;line-height:1.5em;min-width:1.8em;padding:0 .36em;text-align:center;border:1px solid currentColor;border-radius:3px;}
 .key-guide kbd:nth-child(3){margin-left:1rem}
@@ -258,12 +258,6 @@ body.in-game #tools button svg {width:51%}
 
 #controls {z-index:5;pointer-events:none;}
 #stick-zone {position:absolute;left:0;bottom:0;top:30%;width:52%;touch-action:none;pointer-events:auto;}
-#stick-hint,.attack-hint {
-  position:absolute;bottom:max(2.4vh,env(safe-area-inset-bottom));left:var(--edge);
-  font-size:clamp(11px,1.8vh,19px);color:var(--paper);text-shadow:0 1px 3px #211a12;letter-spacing:.02em;
-}
-#stick-hint .touch {padding:.25em .96em;background:#1a1918d9;color:var(--paper);border-radius:1.4em}
-.attack-hint {left:auto;right:calc(var(--edge) + clamp(84px,12vh,148px));}
 #stick-base {
   position:fixed;width:128px;height:53px;transform:translate(-50%,-50%);border-radius:30px;
   background:#201b18ae;border:2px solid #fff4d8c0;
@@ -286,7 +280,6 @@ body.in-game #tools button svg {width:51%}
 #attack-label {position:relative;}
 @media (pointer:coarse) {
   #btn-attack {width:clamp(68px,19vh,120px);bottom:max(4vh,env(safe-area-inset-bottom));font-size:clamp(19px,5.6vh,33px);}
-  #stick-hint {bottom:max(4vh,env(safe-area-inset-bottom));}
 }
 @media (prefers-reduced-motion:reduce) {
   *,*::before {animation:none!important;transition:none!important}

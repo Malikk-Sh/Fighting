@@ -18,7 +18,6 @@ export class Input {
     this.zone = document.getElementById('stick-zone');
     this.base = document.getElementById('stick-base');
     this.thumb = document.getElementById('stick-thumb');
-    this.hintEl = document.getElementById('stick-hint');
     this.btn = document.getElementById('btn-attack');
     this.ring = document.getElementById('attack-ring');
     this.label = document.getElementById('attack-label');
@@ -37,7 +36,6 @@ export class Input {
       this.base.classList.remove('hidden');
       this.base.style.left = e.clientX + 'px';
       this.base.style.top = e.clientY + 'px';
-      this.hintEl.style.opacity = '0';
       this.zone.setPointerCapture(e.pointerId);
     });
     this.zone.addEventListener('pointermove', (e) => {
@@ -112,8 +110,6 @@ export class Input {
       this.thumb.style.transform = '';
       if (this._dir !== 0) { this._dir = 0; this.onDir(0); }
       this._stickLast = 0;
-    } else {
-      this.hintEl.style.opacity = '';
     }
   }
 
