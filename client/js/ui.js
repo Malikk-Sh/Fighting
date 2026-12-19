@@ -113,24 +113,9 @@ export const ui = {
     this._annT = setTimeout(() => el.classList.add('hidden'), holdMs);
   },
 
-  showOver({ winner, durationMs, hits, attacks }, myIdx, arena, round, canReplay) {
-    const win = winner === myIdx;
-    const two = n => String(n).padStart(2, '0');
-    const seconds = Math.floor(durationMs / 1000);
+  showOver(win) {
     $('over-title').textContent = win ? 'ПОБЕДА' : 'ПОРАЖЕНИЕ';
     $('screen-over').classList.toggle('lose', !win);
-    $('over-arena').textContent = arena ? 'Лунный причал' : 'Горный перевал';
-    $('over-round').textContent = 'Дуэль ' + two(round);
-    $('over-time').textContent = two(Math.floor(seconds / 60)) + ':' + two(seconds % 60);
-    $('over-score').setAttribute('aria-label', 'Ронин ' + hits[0] + ', Они-Маска ' + hits[1]);
-    for (const i of [0, 1]) {
-      $('player-' + i).classList.toggle('local', i === myIdx);
-      $('over-score').querySelectorAll('span')[i].textContent = hits[i];
-      $('attacks').querySelectorAll('b')[i].textContent = attacks[i];
-      $('accuracy').querySelectorAll('b')[i].textContent = attacks[i]
-        ? Math.round(hits[i] * 100 / attacks[i]) + '%' : '—';
-    }
-    $('btn-replay').classList.toggle('hidden', !canReplay);
     $('over-status').textContent = '';
     $('btn-rematch').disabled = false;
     this.show('screen-over');

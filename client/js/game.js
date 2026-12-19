@@ -7,7 +7,6 @@ import { SpriteFighter, sprites, loadSprites, SIZE } from './sprites.js';
 import { fx } from './fx.js';
 import { sfx } from './audio.js';
 import { impactPoint } from './rig.mjs';
-import { Highlight } from './highlight.mjs';
 import { ARENA_W, WALL_PAD, CAMERA_MARGIN, BODY_BLOCK, MOVE_SPEED, ATTACK_COOLDOWN } from './game-const.js';
 
 const INTERP_DELAY = 110;   // мс: рендерим прошлое, чтобы было между чем интерполировать
@@ -57,7 +56,6 @@ export class Game {
 
   startMatch(myIdx, arena) {
     this.myIdx = myIdx;
-    this.replay = new Highlight();
     this.snaps = [];
     this.myDir = 0;
     this.predX = null;
@@ -208,7 +206,6 @@ export class Game {
     }
     if (this.onCooldown) this.onCooldown(Math.max(0, this.readyAtLocal - now), ATTACK_COOLDOWN);
 
-    this.replay.record(now, this.views, fx.impacts);
     this._draw(now / 1000, dt);
     if (this.firstFrame) {
       this.firstFrame = false;

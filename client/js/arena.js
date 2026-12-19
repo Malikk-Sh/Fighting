@@ -10,9 +10,10 @@ export function pickArenaScene(index) {
 
 // Разделяем отпечаток вдоль границы помоста. Линия боя и горизонт
 // остаются на своей высоте даже на длинных экранах телефонов.
-function paint(ctx, { w, h, camX, scale, groundY, top }, scene) {
+function paint(ctx, { w, h, camX, scale, groundY }, scene) {
   const img = bg.scenes[scene];
   const rim = scene ? 714 : 730;
+  const top = Math.min(Math.max(46, h * .105), 104);
   // На сверхшироких дисплеях расширяются пустые участки пейзажа.
   // Не растягиваем солнце и луну, оставляем видимой вершину пагоды.
   const height = groundY - top + Math.min(h*.048,Math.max(0, w*rim/img.width-groundY+top));
@@ -90,7 +91,6 @@ function weather(ctx, w, h, t, scene) {
 
 export function drawArena(ctx, v) {
   const { w,h,camX,scale,groundY,dpr,t } = v;
-  const top = v.top ?? Math.min(Math.max(46, h * .105), 104);
   // При ошибке загрузки используем второй пейзаж. До ответа сервера
   // оставляем нейтральный цвет, чтобы не переключать сцену дважды.
   const active = bg.scenes[requestedScene] === null ? 1-requestedScene : requestedScene;
@@ -101,14 +101,14 @@ export function drawArena(ctx, v) {
     ctx.fillRect(0,groundY,w,h-groundY);
     return;
   }
-  const key = [active,w,h,top,groundY,dpr,Math.round(camX*scale*2),Math.round(scale*1000)].join('/');
+  const key = [active,w,h,dpr,Math.round(camX*scale*2),Math.round(scale*1000)].join('/');
   if (key !== cache?.key) {
     const layer = cache?.canvas || document.createElement('canvas');
     if (layer.width !== ctx.canvas.width) layer.width = ctx.canvas.width;
     if (layer.height !== ctx.canvas.height) layer.height = ctx.canvas.height;
     const brush = layer.getContext('2d');
     brush.setTransform(dpr,0,0,dpr,0,0);
-    paint(brush,{...v, top},active);
+    paint(brush,v,active);
     cache = { canvas:layer, key };
   }
   ctx.drawImage(cache.canvas,0,0,w,h);

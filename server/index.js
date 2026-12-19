@@ -63,7 +63,6 @@ function newFighter(idx) {
     dir: 0,                // намерение движения (-1/0/1)
     facing: idx === 0 ? 1 : -1,
     hp: MAX_HP,
-    attacks: 0,
     st: 'idle',            // idle | walk | windup | strike | recover | hit | ko | win
     stUntil: 0,            // когда истекает текущее состояние
     readyAt: 0,            // когда снова доступна атака
@@ -120,16 +119,11 @@ function resolveStrike(room, attackerIdx) {
       v.stUntil = Infinity;
       a.st = 'win';
       a.stUntil = Infinity;
-      const durationMs = Date.now() - room.phaseAt;
       room.phase = 'over';
       room.phaseAt = Date.now();
       room.winner = attackerIdx;
       broadcast(room, { t: 'ev', k: 'hit', victim: 1 - attackerIdx, x: hitX, hp: v.hp, ko: true });
-      broadcast(room, {
-        t: 'over', winner: attackerIdx, reason: 'ko', durationMs,
-        attacks: room.fighters.map(f => f.attacks),
-        hits: room.fighters.map((_, i) => MAX_HP - room.fighters[1 - i].hp),
-      });
+      broadcast(room, { t: 'over', winner: attackerIdx, reason: 'ko' });
     } else {
       v.st = 'hit';
       v.stUntil = Date.now() + HIT_STUN_MS;
@@ -282,7 +276,6 @@ function handleMessage(ws, msg) {
       const f = room.fighters[ws.idx];
       if (f.st !== 'idle' && f.st !== 'walk') return;
       if (now < f.readyAt) return; // cooldown проверяет сервер
-      f.attacks++;
       f.readyAt = now + ATTACK_COOLDOWN;
       f.st = 'windup';
       f.stUntil = now + WINDUP_MS;

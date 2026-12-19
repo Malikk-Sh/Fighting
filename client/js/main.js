@@ -4,25 +4,21 @@ import { WS_URL } from './config.js';
 import { Net } from './net.js';
 import { Input } from './input.js';
 import { Game } from './game.js';
-import { bindReplay } from './replay.js';
 import { ui } from './ui.js';
 import { sfx, unlock, bindSound, stopSounds } from './audio.js';
 
 const net = new Net();
 const input = new Input();
 const game = new Game(document.getElementById('game'));
-const replay = bindReplay();
 
 let myIdx = -1;
 let inMatch = false;
 let opponentGone = false;
 let arena = 0;
-let round = 0;
 let opponentReady = false;
 let resultTimer;
 const countdown = [];
 function cancelCues() {
-  replay.reset();
   countdown.splice(0).forEach(clearTimeout);
   clearTimeout(resultTimer);
   stopSounds();
@@ -158,13 +154,13 @@ net.on('err', (msg) => {
 net.on('countdown', (msg) => {
   // старт матча (или реванша)
   cancelCues();
-  round++;
   opponentReady = false;
   inMatch = true;
   opponentGone = false;
   ui.setYou(myIdx);
   ui.resetHp();
   game.startMatch(myIdx, arena);
+  arena = 1 - arena;
   input.setEnabled(false); // движение включится по «БОЙ!»
 
   const steps = Math.floor(msg.ms / 1000);
@@ -199,10 +195,7 @@ net.on('over', (msg) => {
   resultTimer = setTimeout(() => {
     game.stop();
     ui.setHud(false);
-    const canReplay = game.replay.ready && typeof HTMLDialogElement !== 'undefined';
-    ui.showOver(msg, myIdx, arena, round, canReplay);
-    if (canReplay) replay.load(game.replay, msg.winner);
-    arena = 1 - arena;
+    ui.showOver(win);
     sfx.result(win);
     if (opponentGone) ui.overStatus('Соперник покинул матч', true);
     else if (opponentReady) ui.overStatus('Соперник готов к реваншу!');
