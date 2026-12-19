@@ -5,7 +5,7 @@ import { Net } from './net.js';
 import { Input } from './input.js';
 import { Game } from './game.js';
 import { ui } from './ui.js';
-import { sfx, unlock } from './audio.js';
+import { sfx, unlock, bindSound, stopSounds } from './audio.js';
 
 const net = new Net();
 const input = new Input();
@@ -14,11 +14,35 @@ const game = new Game(document.getElementById('game'));
 let myIdx = -1;
 let inMatch = false;
 let opponentGone = false;
+let arena = 0;
+let hp;
+let resultTimer;
+const countdown = [];
+function cancelCues() {
+  countdown.splice(0).forEach(clearTimeout);
+  clearTimeout(resultTimer);
+  stopSounds();
+}
+function firstArena(code) {
+  // Оба клиента выбирают одну сцену. В реванше открывается вторая.
+  arena = code.charCodeAt(3) % 2;
+}
 
 ui.init();
 ui.show('screen-menu');
 
 input.onAnyGesture = unlock;
+document.addEventListener('keydown', unlock, { capture: true });
+document.addEventListener('touchend', unlock, { passive: true });
+bindSound(document.getElementById('btn-sound'));
+game.onReady = () => {
+  ui.hideScreens();
+  ui.setHud(true);
+};
+game.onHit = ({ victim, hp: left, ko }) => {
+  ui.setHp(victim, left);
+  if (ko) ui.announce('Нокаут', 1130);
+};
 game.onCooldown = (cd, total) => input.updateCooldown(cd, total);
 
 /* ---------- полноэкранный режим ---------- */
@@ -44,7 +68,11 @@ if (!fsSupported) {
       }
     } catch { /* пользователь отклонил или API недоступно */ }
   });
-  const syncIcon = () => { fsBtn.textContent = inFullscreen() ? '✕' : '⛶'; };
+  const syncIcon = () => {
+    fsBtn.setAttribute('aria-pressed', String(!!inFullscreen()));
+    fsBtn.title = inFullscreen() ? 'Выйти из полноэкранного режима' : 'Во весь экран';
+    fsBtn.setAttribute('aria-label', fsBtn.title);
+  };
   document.addEventListener('fullscreenchange', syncIcon);
   document.addEventListener('webkitfullscreenchange', syncIcon);
 }
@@ -66,6 +94,8 @@ async function ensureConnected() {
 
 net.onDisconnect = () => {
   connected = false;
+  cancelCues();
+  inMatch = false;
   game.stop();
   input.setEnabled(false);
   ui.setHud(false);
@@ -81,6 +111,7 @@ ui.onCreate = async () => {
 
 ui.onJoin = async (code) => {
   if (!(await ensureConnected())) return;
+  firstArena(code);
   net.send({ t: 'join', code });
 };
 
@@ -107,6 +138,7 @@ input.onAttack = () => {
 
 net.on('created', (msg) => {
   myIdx = msg.idx;
+  firstArena(msg.code);
   ui.showWaiting(msg.code, msg.lan);
 });
 
@@ -121,45 +153,38 @@ net.on('err', (msg) => {
 
 net.on('countdown', (msg) => {
   // старт матча (или реванша)
+  cancelCues();
+  hp = [2, 2];
   inMatch = true;
   opponentGone = false;
-  ui.hideScreens();
   ui.setYou(myIdx);
   ui.resetHp();
-  ui.setHud(true);
-  game.startMatch(myIdx);
+  game.startMatch(myIdx, arena);
+  arena = 1 - arena;
   input.setEnabled(false); // движение включится по «БОЙ!»
 
   const steps = Math.floor(msg.ms / 1000);
   for (let i = 0; i < steps; i++) {
-    setTimeout(() => {
+    countdown.push(setTimeout(() => {
       ui.announce(String(steps - i));
       sfx.count();
-    }, msg.ms - (steps - i) * 1000);
+    }, msg.ms - (steps - i) * 1000));
   }
 });
 
 net.on('state', (msg) => {
   game.onState(msg);
-  for (let i = 0; i < 2; i++) ui.setHp(i, msg.p[i].hp);
   ui.setPing(net.ping);
 });
 
 net.on('ev', (msg) => {
+  // Счёт сохраняем сразу, даже когда фоновая вкладка приостановила рендер.
+  if (msg.k === 'hit') hp[msg.victim] = msg.hp;
   game.onEvent(msg);
-  switch (msg.k) {
-    case 'go':
-      ui.announce('БОЙ!', 900);
-      sfx.go();
-      input.setEnabled(true);
-      break;
-    case 'attack':
-      sfx.whoosh();
-      break;
-    case 'hit':
-      if (msg.ko) sfx.ko(); else sfx.hit();
-      if (msg.ko) ui.announce('НОКАУТ!', 1300);
-      break;
+  if (msg.k === 'go') {
+    ui.announce('Бой', 640);
+    sfx.go();
+    input.setEnabled(true);
   }
 });
 
@@ -168,10 +193,13 @@ net.on('over', (msg) => {
   input.setEnabled(false);
   ui.setControls(false);
   const win = msg.winner === myIdx;
-  // даём анимации нокаута отыграть за полупрозрачным экраном итога
-  setTimeout(() => {
-    ui.showOver(win, win ? 'Соперник повержен' : 'Вы были повержены');
-    if (win) sfx.win(); else sfx.lose();
+  // Даём обоим бойцам закончить движение, затем останавливаем рендер.
+  resultTimer = setTimeout(() => {
+    game.stop();
+    ui.setHud(false);
+    const score = (2 - hp[1-myIdx]) + ' : ' + (2 - hp[myIdx]);
+    ui.showOver(win, (myIdx ? 'Они-Маска' : 'Ронин') + '　 /　' + score);
+    sfx.result(win);
     if (opponentGone) ui.overStatus('Соперник покинул матч', true);
   }, 1500);
 });
@@ -183,6 +211,7 @@ net.on('rematchWait', () => {
 net.on('left', () => {
   opponentGone = true;
   if (inMatch) {
+    cancelCues();
     inMatch = false;
     input.setEnabled(false);
     game.stop();

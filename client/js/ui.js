@@ -22,9 +22,14 @@ export const ui = {
     $('btn-menu').addEventListener('click', () => location.reload());
     $('btn-msg-menu').addEventListener('click', () => location.reload());
     $('btn-rematch').addEventListener('click', () => this.onRematch && this.onRematch());
-    $('room-code').addEventListener('click', () => {
+    $('room-code').addEventListener('click', async () => {
       const code = $('room-code').textContent;
-      if (navigator.clipboard) navigator.clipboard.writeText(code).catch(() => {});
+      try {
+        await navigator.clipboard.writeText(code);
+        $('copy-note').textContent = 'Код скопирован';
+      } catch {
+        $('copy-note').textContent = 'Передайте сопернику код ' + code;
+      }
     });
   },
 
@@ -35,9 +40,13 @@ export const ui = {
   },
 
   show(id) {
+    clearTimeout(this._annT);
+    $('announce').classList.add('hidden');
+    document.body.classList.remove('in-game');
     for (const s of screens) $(s).classList.toggle('hidden', s !== id);
   },
   hideScreens() {
+    document.body.classList.add('in-game');
     for (const s of screens) $(s).classList.add('hidden');
   },
 
@@ -50,18 +59,24 @@ export const ui = {
   showWaiting(code, lanUrls) {
     $('room-code').textContent = code;
     const urlEl = $('wait-url');
-    const host = location.hostname;
-    if ((host === 'localhost' || host === '127.0.0.1') && lanUrls && lanUrls.length) {
-      urlEl.textContent = 'Адрес для второго устройства в вашей Wi-Fi сети:\n' + lanUrls.join('\n');
-    } else {
-      urlEl.textContent = 'Второй игрок открывает: ' + location.origin;
-    }
+    const local = ['127.0.0.1','localhost'].includes(location.hostname) && lanUrls?.length;
+    urlEl.textContent = local
+      ? 'Адреса для второго игрока в вашей сети\n' + lanUrls.join('\n')
+      : 'Сопернику нужно открыть ' + location.origin + ' и ввести код комнаты.';
     this.show('screen-wait');
   },
 
   setYou(myIdx) {
-    $('name-' + myIdx).innerHTML = `ИГРОК ${myIdx + 1} <span class="you">— ВЫ</span>`;
-    $('name-' + (1 - myIdx)).textContent = `ИГРОК ${2 - myIdx}`;
+    for (const [i, name] of ['Ронин','Они-Маска'].entries()) {
+      const el = $('name-' + i);
+      el.textContent = name;
+      if (i === myIdx) {
+        const you = document.createElement('span');
+        you.className = 'you';
+        you.textContent = 'Вы';
+        el.append(you);
+      }
+    }
   },
 
   setHud(visible) {
@@ -90,6 +105,7 @@ export const ui = {
   announce(text, holdMs = 700) {
     const el = $('announce');
     el.textContent = text;
+    el.classList.toggle('ko', text === 'Нокаут');
     el.classList.remove('hidden', 'pop');
     void el.offsetWidth; // перезапуск CSS-анимации
     el.classList.add('pop');
@@ -101,7 +117,7 @@ export const ui = {
     const title = $('over-title');
     title.textContent = win ? 'ПОБЕДА' : 'ПОРАЖЕНИЕ';
     title.className = win ? 'win' : 'lose';
-    $('over-banner').src = win ? 'assets/ui/banner-win.png' : 'assets/ui/banner-lose.png';
+    $('screen-over').classList.toggle('lose', !win);
     $('over-sub').textContent = sub || '';
     $('over-status').textContent = '';
     $('btn-rematch').disabled = false;

@@ -1,288 +1,116 @@
-// Арена: закатное небо, горы, город с пагодами, фонари и деревянный помост.
-// Три слоя силуэтов с разным коэффициентом параллакса + пол в мировых координатах.
-
-import { ARENA_W, WALL_PAD } from './game-const.js';
+import { ARENA_W, WALL_PAD, CAMERA_MARGIN } from './game-const.js';
 import { bg } from './sprites.js';
 
-function sr(i) { // детерминированный псевдослучайный [0..1)
-  const x = Math.sin(i * 127.1 + 311.7) * 43758.5453;
-  return x - Math.floor(x);
+let requestedScene = 0;
+let cache;
+
+export function pickArenaScene(index) {
+  requestedScene = index;
 }
 
-// Перебор «фич» слоя с параллаксом: вызывает fn(screenX, k) для видимых k.
-function layerFeatures(w, camX, scale, parallax, spacing, fn) {
-  const shift = camX * scale * parallax;
-  const kMin = Math.floor((shift - spacing * 2) / spacing);
-  const kMax = Math.ceil((shift + w + spacing) / spacing);
-  for (let k = kMin; k <= kMax; k++) {
-    fn(k * spacing - shift, k);
+// Разделяем отпечаток вдоль границы помоста. Линия боя и горизонт
+// остаются на своей высоте даже на длинных экранах телефонов.
+function paint(ctx, { w, h, camX, scale, groundY }, scene) {
+  const img = bg.scenes[scene];
+  const rim = scene ? 714 : 730;
+  const top = Math.min(Math.max(46, h * .105), 104);
+  // На сверхшироких дисплеях расширяются пустые участки пейзажа.
+  // Не растягиваем солнце и луну, оставляем видимой вершину пагоды.
+  const height = groundY - top + Math.min(h*.048,Math.max(0, w*rim/img.width-groundY+top));
+  const natural = height*img.width/rim;
+  const width = Math.max(w*1.04, natural);
+  const shift = (camX - ARENA_W/2)*scale;
+  const x = (w-width)/2 - shift*.07;
+  ctx.fillStyle = scene ? '#7a878e' : '#f7d8ac';
+  ctx.fillRect(0,0,w,h);
+  const y = groundY-height;
+  const extra = width-natural;
+  // Вертикальная полоса чистого неба с пологим рельефом и водой.
+  const left = scene ? .35 : .47, right = scene ? .56 : .69;
+  const l = Math.round(natural*left);
+  const r = Math.round(natural*right + extra);
+  ctx.drawImage(img, 0,0,img.width*left,rim, x,y,l+.5,height+1);
+  ctx.drawImage(img, img.width*left,0,img.width*(right-left),rim, x+l,y,r-l+.5,height+1);
+  ctx.drawImage(img, img.width*right,0,img.width*(1-right),rim, x+r,y,width-r,height+1);
+  const floorWidth = Math.max(width, w + Math.max(0, ((ARENA_W+2*CAMERA_MARGIN)*scale-w)*.26) + 2);
+  const floorX = (w-floorWidth)/2 - shift*.26;
+  ctx.drawImage(img, 0,rim,img.width,img.height-rim, floorX,groundY,floorWidth,h-groundY);
+  const shadow = ctx.createLinearGradient(0,groundY,0,h);
+  shadow.addColorStop(0, 'rgba(25,21,18,0)');
+  shadow.addColorStop(1, 'rgba(25,21,18,.51)');
+  ctx.fillStyle = shadow;
+  ctx.fillRect(0,groundY,w,h-groundY);
+  // Две зарубки показывают границы движения вдоль помоста.
+  for (const point of [WALL_PAD, ARENA_W-WALL_PAD]) {
+    const sx = (point-camX)*scale+w/2;
+    ctx.fillStyle = scene ? '#f6dfacc7' : '#8c281bb3';
+    ctx.beginPath();
+    ctx.moveTo(sx-8*scale,groundY+3);
+    ctx.lineTo(sx+8*scale,groundY+3);
+    ctx.lineTo(sx,groundY+16*scale);
+    ctx.fill();
   }
 }
 
-// Индекс текущей сцены. Меняется случайно между матчами (см. pickArenaScene).
-let sceneIdx = 0;
-
-/* Выбрать случайную сцену фона — вызывается при старте матча/реванша,
- * чтобы задник менялся от боя к бою. */
-export function pickArenaScene() {
-  const n = bg.ready ? bg.scenes.length : 2;
-  sceneIdx = Math.floor(Math.random() * n);
+function weather(ctx, w, h, t, scene) {
+  ctx.save();
+  if (scene) {
+    // Редкие снежинки над озером.
+    ctx.fillStyle = '#fff6e3';
+    for (let i=0; i<53; i++) {
+      const p = i*47.73;
+      const x = (i*.147 + t*.017 + .03*Math.sin(p+t*.65) + 1) % 1;
+      const y = (i*.613 + t*(.042+.009*(i%4))) % 1;
+      const r = (1.25+.49*Math.sin(p))*Math.max(.7,h/750);
+      ctx.globalAlpha = .68*Math.sin(y*Math.PI);
+      ctx.beginPath();
+      ctx.arc(x*w,y*h*.91,r,0,Math.PI*2);
+      ctx.fill();
+    }
+  } else {
+    // Несколько летящих листьев на перевале.
+    for (let i=0; i<11; i++) {
+      const x = (i*.765 + t*(.078+.013*(i%4))) % 1;
+      const y = (i*.473 + t*.036 + .041*Math.sin(i+t*2.7)+1) % 1;
+      ctx.save();
+      ctx.globalAlpha = .76*Math.sin(y*Math.PI);
+      ctx.translate(x*w,y*h*.92);
+      ctx.rotate(Math.sin(i+t*2.3)*2);
+      ctx.scale(h/710,Math.cos(i+t*3.1)*h/710);
+      ctx.fillStyle = i%2 ? '#9a3218' : '#74472a';
+      ctx.beginPath();
+      ctx.moveTo(-6,0);
+      ctx.quadraticCurveTo(0,-4,6,-1);
+      ctx.quadraticCurveTo(-1,4,-6,0);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+  ctx.restore();
 }
 
-// Масштабирование фона и градиенты нужны только при движении камеры,
-// смене сцены или размера экрана. Храним один кадр в физическом разрешении.
-let backdrop;
 export function drawArena(ctx, v) {
-  if (!bg.ready) return drawProceduralArena(ctx, v);
-  const { w, h, dpr, scale, camX } = v;
-  const key = [sceneIdx, w, h, dpr, scale, camX].join('/');
-  if (backdrop?.key !== key) {
-    const layer = backdrop?.canvas || document.createElement('canvas');
+  const { w,h,camX,scale,groundY,dpr,t } = v;
+  // При ошибке загрузки используем второй пейзаж. До ответа сервера
+  // оставляем нейтральный цвет, чтобы не переключать сцену дважды.
+  const active = bg.scenes[requestedScene] === null ? 1-requestedScene : requestedScene;
+  if (!bg.scenes[active]) {
+    ctx.fillStyle = active ? '#83969e' : '#dcc1a0';
+    ctx.fillRect(0,0,w,h);
+    ctx.fillStyle = '#827469';
+    ctx.fillRect(0,groundY,w,h-groundY);
+    return;
+  }
+  const key = [active,w,h,dpr,Math.round(camX*scale*2),Math.round(scale*1000)].join('/');
+  if (key !== cache?.key) {
+    const layer = cache?.canvas || document.createElement('canvas');
     if (layer.width !== ctx.canvas.width) layer.width = ctx.canvas.width;
     if (layer.height !== ctx.canvas.height) layer.height = ctx.canvas.height;
-    const buffer = layer.getContext('2d');
-    buffer.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawSpriteArena(buffer, v);
-    backdrop = { key, canvas: layer };
+    const brush = layer.getContext('2d');
+    brush.setTransform(dpr,0,0,dpr,0,0);
+    paint(brush,v,active);
+    cache = { canvas:layer, key };
   }
-  ctx.drawImage(backdrop.canvas, 0, 0, w, h);
-}
-
-/* Арена из статичного изображения (assets/bg/scene-*.png). Картинка целиком
- * покрывает экран с лёгким горизонтальным параллаксом по камере, поверх —
- * затемнение зоны боя и виньетка, чтобы светлые бойцы читались. */
-function drawSpriteArena(ctx, v) {
-  const { w, h, camX, scale, groundY } = v;
-  const img = bg.scenes[sceneIdx % bg.scenes.length];
-
-  // «cover»-вписывание с запасом по ширине под сдвиг параллакса; нижняя кромка
-  // картинки прижата к низу экрана — помост сцены совпадает с зоной боя
-  const cover = Math.max((w * 1.12) / img.width, h / img.height);
-  const iW = img.width * cover, iH = img.height * cover;
-  const worldShift = (camX - ARENA_W / 2) * scale;
-  const x = w / 2 - iW / 2 - worldShift * 0.05;
-  ctx.drawImage(img, x, h - iH, iW, iH);
-
-  // затемнение к линии боя: светлые силуэты бойцов не сливаются с задником
-  const depth = ctx.createLinearGradient(0, groundY - (h - groundY) * 0.6, 0, h);
-  depth.addColorStop(0, 'rgba(8, 2, 4, 0)');
-  depth.addColorStop(0.7, 'rgba(8, 2, 4, 0.28)');
-  depth.addColorStop(1, 'rgba(8, 2, 4, 0.5)');
-  ctx.fillStyle = depth;
-  ctx.fillRect(0, groundY - (h - groundY) * 0.6, w, h - (groundY - (h - groundY) * 0.6));
-
-  // границы арены — красные метки на помосте
-  const worldToScreenX = (wx) => (wx - camX) * scale + w / 2;
-  ctx.strokeStyle = 'rgba(200, 30, 20, 0.5)';
-  ctx.lineWidth = 4;
-  for (const wx of [WALL_PAD - 40, ARENA_W - WALL_PAD + 40]) {
-    const sx = worldToScreenX(wx);
-    ctx.beginPath();
-    ctx.moveTo(sx, groundY + 4);
-    ctx.lineTo(sx + (sx - w / 2) * 0.22, h);
-    ctx.stroke();
-  }
-
-  // виньетка
-  const vg = ctx.createRadialGradient(w / 2, h * 0.45, Math.min(w, h) * 0.45, w / 2, h * 0.5, Math.max(w, h) * 0.75);
-  vg.addColorStop(0, 'rgba(0,0,0,0)');
-  vg.addColorStop(1, 'rgba(4, 1, 2, 0.55)');
-  ctx.fillStyle = vg;
-  ctx.fillRect(0, 0, w, h);
-}
-
-/* Процедурная арена — запасной вариант, если ассеты фона не загрузились. */
-function drawProceduralArena(ctx, v) {
-  const { w, h, camX, scale, groundY, t } = v;
-
-  // ---------- небо: кроваво-красная тушь ----------
-  const sky = ctx.createLinearGradient(0, 0, 0, groundY);
-  sky.addColorStop(0, '#2a0608');
-  sky.addColorStop(0.45, '#6e120e');
-  sky.addColorStop(0.78, '#a02414');
-  sky.addColorStop(1, '#d8622a');
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, w, groundY);
-
-  // звёзды
-  ctx.fillStyle = 'rgba(255,245,230,0.8)';
-  for (let i = 0; i < 40; i++) {
-    const x = sr(i) * w;
-    const y = sr(i + 100) * groundY * 0.5;
-    const tw = 0.4 + 0.6 * Math.abs(Math.sin(t * (0.6 + sr(i + 200)) + i));
-    ctx.globalAlpha = tw * 0.8;
-    ctx.fillRect(x, y, 1.6, 1.6);
-  }
-  ctx.globalAlpha = 1;
-
-  // белый месяц в верхней части неба
-  const sunX = w * 0.72 - camX * scale * 0.05;
-  const sunY = groundY * 0.22;
-  const glow = ctx.createRadialGradient(sunX, sunY, 6, sunX, sunY, 180 * scale);
-  glow.addColorStop(0, 'rgba(255, 246, 230, 0.5)');
-  glow.addColorStop(1, 'rgba(255, 246, 230, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, w, groundY);
-  ctx.fillStyle = '#f4ede0';
-  ctx.beginPath();
-  ctx.arc(sunX, sunY, 34 * scale, 0, Math.PI * 2);
-  ctx.fill();
-
-  // чернильные облака
-  ctx.fillStyle = 'rgba(20, 5, 6, 0.7)';
-  for (let i = 0; i < 5; i++) {
-    const cx = ((sr(i + 40) * 1.4 * w + t * 6 * (0.4 + sr(i))) % (w * 1.4)) - w * 0.2;
-    const cy = groundY * (0.2 + sr(i + 50) * 0.35);
-    const cw = (90 + sr(i + 60) * 160) * scale;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, cw, cw * 0.22, 0, 0, Math.PI * 2);
-    ctx.ellipse(cx + cw * 0.4, cy - cw * 0.1, cw * 0.55, cw * 0.16, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // ---------- слой 1: горы (parallax 0.15) ----------
-  ctx.fillStyle = '#380c0c';
-  layerFeatures(w, camX, scale, 0.15, 240 * scale, (x, k) => {
-    const mh = (70 + sr(k) * 120) * scale;
-    const mw = (160 + sr(k + 7) * 120) * scale;
-    ctx.beginPath();
-    ctx.moveTo(x - mw, groundY);
-    ctx.quadraticCurveTo(x - mw * 0.25, groundY - mh * 1.15, x, groundY - mh);
-    ctx.quadraticCurveTo(x + mw * 0.3, groundY - mh * 0.8, x + mw, groundY);
-    ctx.closePath();
-    ctx.fill();
-  });
-
-  // ---------- слой 2: город с пагодами (parallax 0.4) ----------
-  ctx.fillStyle = '#150607';
-  layerFeatures(w, camX, scale, 0.4, 210 * scale, (x, k) => {
-    if (sr(k + 3) > 0.55) {
-      drawPagoda(ctx, x, groundY, (0.6 + sr(k) * 0.55) * scale);
-    } else {
-      const bw = (50 + sr(k) * 60) * scale;
-      const bh = (60 + sr(k + 11) * 110) * scale;
-      ctx.fillRect(x - bw / 2, groundY - bh, bw, bh);
-      // тёплые окна
-      ctx.fillStyle = 'rgba(255, 190, 100, 0.75)';
-      const cols = 2 + Math.floor(sr(k + 13) * 2);
-      for (let wx = 0; wx < cols; wx++) {
-        for (let wy = 0; wy < 4; wy++) {
-          if (sr(k * 17 + wx * 5 + wy) > 0.55) {
-            ctx.fillRect(x - bw / 2 + 8 * scale + wx * 16 * scale, groundY - bh + 10 * scale + wy * 22 * scale, 6 * scale, 8 * scale);
-          }
-        }
-      }
-      ctx.fillStyle = '#150607';
-    }
-  });
-
-  // дымка над горизонтом
-  const haze = ctx.createLinearGradient(0, groundY - 90 * scale, 0, groundY);
-  haze.addColorStop(0, 'rgba(216, 98, 42, 0)');
-  haze.addColorStop(1, 'rgba(216, 98, 42, 0.4)');
-  ctx.fillStyle = haze;
-  ctx.fillRect(0, groundY - 90 * scale, w, 90 * scale);
-
-  // ---------- слой 3: столбы с фонарями (parallax 0.75) ----------
-  layerFeatures(w, camX, scale, 0.75, 330 * scale, (x, k) => {
-    const ph = 210 * scale * (0.9 + sr(k + 21) * 0.2);
-    ctx.fillStyle = '#0a0304';
-    ctx.fillRect(x - 7 * scale, groundY - ph, 14 * scale, ph);
-    ctx.fillRect(x - 30 * scale, groundY - ph, 60 * scale, 8 * scale);
-    // фонарь
-    const ly = groundY - ph + 26 * scale;
-    const sway = Math.sin(t * 1.3 + k) * 3 * scale;
-    const lg = ctx.createRadialGradient(x + sway, ly, 2, x + sway, ly, 46 * scale);
-    lg.addColorStop(0, 'rgba(255, 190, 90, 0.85)');
-    lg.addColorStop(1, 'rgba(255, 150, 60, 0)');
-    ctx.fillStyle = lg;
-    ctx.beginPath();
-    ctx.arc(x + sway, ly, 46 * scale, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffb84e';
-    ctx.beginPath();
-    ctx.ellipse(x + sway, ly, 8 * scale, 11 * scale, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#301608';
-    ctx.fillRect(x + sway - 5 * scale, ly - 14 * scale, 10 * scale, 3.5 * scale);
-  });
-
-  // ---------- пол: деревянный помост (мировые координаты) ----------
-  const floor = ctx.createLinearGradient(0, groundY, 0, h);
-  floor.addColorStop(0, '#a89a88');
-  floor.addColorStop(0.12, '#8a7c6c');
-  floor.addColorStop(1, '#2a221c');
-  ctx.fillStyle = floor;
-  ctx.fillRect(0, groundY, w, h - groundY);
-
-  // тёплый отсвет заката на полу
-  const fg = ctx.createRadialGradient(sunX, groundY, 10, sunX, groundY, w * 0.7);
-  fg.addColorStop(0, 'rgba(255, 120, 70, 0.18)');
-  fg.addColorStop(1, 'rgba(255, 120, 70, 0)');
-  ctx.fillStyle = fg;
-  ctx.fillRect(0, groundY, w, h - groundY);
-
-  // доски: швы, расходящиеся в перспективе
-  const worldToScreenX = (wx) => (wx - camX) * scale + w / 2;
-  ctx.strokeStyle = 'rgba(35, 25, 20, 0.22)';
-  ctx.lineWidth = 2;
-  for (let wx = -600; wx <= ARENA_W + 600; wx += 85) {
-    const sx = worldToScreenX(wx);
-    const spread = (sx - w / 2) * 0.22;
-    ctx.beginPath();
-    ctx.moveTo(sx, groundY);
-    ctx.lineTo(sx + spread, h);
-    ctx.stroke();
-  }
-  // горизонтальные стыки досок
-  ctx.strokeStyle = 'rgba(35, 25, 20, 0.16)';
-  for (let i = 1; i <= 3; i++) {
-    const y = groundY + (h - groundY) * (i * i) * 0.09;
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
-    ctx.stroke();
-  }
-  // кромка помоста
-  ctx.fillStyle = 'rgba(255, 248, 235, 0.35)';
-  ctx.fillRect(0, groundY, w, 3);
-
-  // границы арены
-  ctx.strokeStyle = 'rgba(200, 30, 20, 0.55)';
-  ctx.lineWidth = 4;
-  for (const wx of [WALL_PAD - 40, ARENA_W - WALL_PAD + 40]) {
-    const sx = worldToScreenX(wx);
-    ctx.beginPath();
-    ctx.moveTo(sx, groundY + 4);
-    ctx.lineTo(sx + (sx - w / 2) * 0.22, h);
-    ctx.stroke();
-  }
-
-  // ---------- виньетка ----------
-  const vg = ctx.createRadialGradient(w / 2, h * 0.45, Math.min(w, h) * 0.45, w / 2, h * 0.5, Math.max(w, h) * 0.75);
-  vg.addColorStop(0, 'rgba(0,0,0,0)');
-  vg.addColorStop(1, 'rgba(4, 1, 2, 0.62)');
-  ctx.fillStyle = vg;
-  ctx.fillRect(0, 0, w, h);
-}
-
-function drawPagoda(ctx, x, groundY, s) {
-  ctx.beginPath();
-  let y = groundY;
-  const tiers = 3;
-  for (let i = 0; i < tiers; i++) {
-    const tw = (95 - i * 24) * s;
-    const th = 42 * s;
-    ctx.rect(x - tw * 0.55, y - th, tw * 1.1, th);
-    // изогнутая крыша яруса
-    ctx.moveTo(x - tw, y - th);
-    ctx.quadraticCurveTo(x - tw * 0.9, y - th - 16 * s, x - tw * 0.55, y - th - 12 * s);
-    ctx.lineTo(x + tw * 0.55, y - th - 12 * s);
-    ctx.quadraticCurveTo(x + tw * 0.9, y - th - 16 * s, x + tw, y - th);
-    ctx.closePath();
-    y -= th + 12 * s;
-  }
-  // шпиль
-  ctx.rect(x - 2.5 * s, y - 26 * s, 5 * s, 26 * s);
-  ctx.fill();
+  ctx.drawImage(cache.canvas,0,0,w,h);
+  if (!v.reduced) weather(ctx,w,h,t,active);
 }

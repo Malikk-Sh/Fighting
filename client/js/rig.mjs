@@ -376,38 +376,129 @@ export function draw(ctx, atlas, state, now, oni) {
   sprite('head', neck, head);
   if (!oni) link('farGlove', farElbow, farHand, 30);
   const { hand: nearHand } = arm(false);
-  if (attack > 145 && attack < 366) trail(ctx, attack, oni);
+  if (attack > 36 && attack < 419) trail(ctx, attack, oni);
   sprite('sword', grip, blade);
+  if (attack > 64 && attack < 198) glint(ctx, attack, grip, blade, oni);
   if (!oni) sprite('farHand', farHand, blade);
   sprite('hand', nearHand, blade);
 }
 
-function trail(ctx, elapsed, oni) {
-  const points = [];
-  const start = Math.max(145, elapsed-124), end = elapsed;
-  if (end <= start) return;
-  for (let i=0; i<=20; i++) {
-    const [, , , , , x,y,angle] = sample(oni ? cleave : cut, mix(start, end, i/20));
-    points.push({ grip:[x,y], angle });
+// Точка на клинке при подтверждённом попадании. Сместим искры к ближнему
+// краю корпуса, не выпуская их за пределы острия при запаздывании сети.
+export function impactPoint(gap, oni) {
+  const [, , , , , x,y,angle] = sample(oni ? cleave : cut, IMPACT_MS);
+  const reach = Math.min(oni ? 114 : 112, Math.max(23, gap - 12 - x));
+  const bow = (reach - 18) / 96;
+  return rotate([x,y], angle, reach, oni ? -11*bow*bow : -9*bow*bow);
+}
+
+// Ведём кисть вдоль пути лезвия. Один и тот же срез траектории для любого
+// FPS, включая паузу в точке удара. Контур состоит из нескольких сухих мазков.
+export function bladePath(elapsed, oni) {
+  const windup = elapsed < 145;
+  const start = windup ? Math.max(36,elapsed-65) : Math.max(145,elapsed-172);
+  const end = Math.min(385,elapsed);
+  if (elapsed < 36 || elapsed >= 419 || end <= start) return [];
+  const path = [];
+  let length = 0;
+  for (let i=0; i<=56; i++) {
+    const [, , , , , x,y,deg] = sample(oni ? cleave : cut, mix(start, end, i/56));
+    const a = deg * RAD;
+    const [u,v] = rotate([x,y], deg, oni ? 114 : 112, oni ? -11 : -9);
+    if (i) length += Math.hypot(u-path[i-1].x, v-path[i-1].y);
+    path.push({x:u, y:v, dx:Math.cos(a), dy:Math.sin(a), t:length});
   }
-  const alpha = clamp((elapsed - 145)/76) * clamp((366-elapsed)/88);
+  // Нажим кисти зависит от пройденного пути. Иначе при остановке
+  // лезвия след продолжал бы расширяться на месте.
+  for (const p of path) p.t /= length || 1;
+  return path;
+}
+
+function trail(ctx, ms, oni) {
+  const path = bladePath(ms,oni);
+  if (!path.length) return;
+  const windup = ms < 145;
+  const alpha = windup ? .57*clamp((ms-36)/44)*clamp((145-ms)/32)
+    : clamp((ms-145)/58)*clamp((419-ms)/117);
+  const ink = '#15141a';
+  const color = oni ? '#c33113' : '#194869';
+  const light = oni ? '#ffa82d' : '#83c9e6';
+  const paper = '#ffffeb';
   ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  function arc(radius, thickness, color, opacity) {
+  // Срезы кисти. Заострение кончика, разрывы кромки, отдельные волоски.
+  function stroke(from, to, offset, width, shade, opacity, grain=0) {
     ctx.globalAlpha = alpha * opacity;
-    ctx.fillStyle = color;
+    ctx.fillStyle = shade;
     ctx.beginPath();
-    for (const { grip, angle } of points) ctx.lineTo(...rotate(grip,angle,radius,-7));
-    for (let i=20; i>=0; i--) {
-      const { grip, angle } = points[i];
-      ctx.lineTo(...rotate(grip, angle, radius-thickness*i/20, -7));
+    for (let sign=-1; sign<=1; sign+=2) {
+      for (let i=0; i<=to-from; i++) {
+        const j = sign < 0 ? from+i : to-i;
+        const p=path[j];
+        const k=(p.t-path[from].t)/(path[to].t-path[from].t || 1);
+        const pressure = Math.sin(k*2.83) * (.44+.75*k);
+        const rough = grain * Math.sin(j*3.71+from)*Math.cos(j*2.31);
+        const r = (offset+width*(sign+rough)*.5)*pressure + p.t*2;
+        ctx.lineTo(p.x-p.dx*r,p.y-p.dy*r);
+      }
     }
     ctx.closePath();
     ctx.fill();
   }
-  arc(116, 62, oni ? '#ff2533' : '#8dcfff', 0.3);
-  arc(112, 23, oni ? '#ff5933' : '#cff5ff', 0.72);
-  arc(110, 7, '#fffddf', 0.97);
-  arc(91, 2, '#fff9dc', 0.67);
+  if (windup) {
+    stroke(0,56,4,13,ink,.65,.3);
+    stroke(3,56,4,7,paper,1);
+    stroke(6,54,16,2,paper,.85);
+  } else {
+    stroke(0,56,20,60,color,.17);
+    stroke(0,56,15,38,ink,.91,.29);
+    stroke(4,56,14,30,color,1,.26);
+    stroke(1,56,9,21,light,1,.13);
+    stroke(0,56,6,14,paper,1,.12);
+    stroke(7,42,-7,2,ink,.9,.42);
+    stroke(0,46,-12,1.8,paper,.97);
+    stroke(10,56,19,3,paper,.9,.55);
+    stroke(2,34,41,3,ink,.92,.4);
+    stroke(9,53,45,2,paper,.89);
+    stroke(24,56,53,5,color,.91,.76);
+    stroke(28,55,59,1.8,ink,.9);
+    // Расщеплённые сухие края. Рисунок краски следует за траекторией.
+    for (let i=0; i<72; i++) {
+      const p=path[2+(i*19)%53];
+      const pressure = Math.sin(p.t*2.83)*(.44+.75*p.t);
+      const r=(i%3 ? 26+(i*79)%43 : -8-(i*13)%21)*pressure;
+      const size=(.32+(i*13)%8*.21)*alpha;
+      ctx.fillStyle = [ink,color,paper,ink][i%4];
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      ctx.ellipse(p.x-r*p.dx,p.y-r*p.dy,size,size*(1.3+i%5),
+        Math.atan2(p.dy,p.dx)+.28*Math.sin(i),0,TAU);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function glint(ctx, ms, grip, angle, oni) {
+  const t=(ms-64)/134;
+  const s=Math.sin(Math.PI*t);
+  ctx.save();
+  ctx.translate(...grip);
+  ctx.rotate(angle*RAD);
+  ctx.translate(27+82*ease(t),-(oni ? 11 : 9)*t*t);
+  ctx.scale(s,s);
+  ctx.rotate(.21);
+  ctx.fillStyle = oni ? '#fe8c32' : '#3586a6';
+  ctx.beginPath();
+  ctx.arc(0,0,7,0,TAU);
+  ctx.fill();
+  ctx.fillStyle = '#ffffef';
+  for (let i=0;i<4;i++) {
+    ctx.beginPath();
+    ctx.moveTo(-2,3);
+    ctx.lineTo(i%2 ? 18 : 33,0);
+    ctx.lineTo(-2,-3);
+    ctx.fill();
+    ctx.rotate(Math.PI/2);
+  }
   ctx.restore();
 }

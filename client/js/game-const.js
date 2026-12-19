@@ -5,3 +5,6 @@ export const WALL_PAD = 70;
 export const BODY_BLOCK = 112;
 export const MOVE_SPEED = 300;
 export const ATTACK_COOLDOWN = 3000;
+
+// Поле за границей движения оставляет в кадре оружие и упавшего бойца.
+export const CAMERA_MARGIN = 126;

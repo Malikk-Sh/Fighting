@@ -1,99 +1,103 @@
-// Синтезированные звуки через Web Audio API — без внешних файлов.
+// Короткие записи фоли. Подробные источники — в CREDITS.md.
+// В сеть ходим один раз, воспроизведение не ждёт загрузки или декодирования.
+const clips = ['gong', 'sweep', 'cleave', 'cut0', 'cut1', 'finish',
+  'victory', 'defeat', 'step0', 'step1'];
+const samples = new Map();
+const playing = new Set();
+let context, master;
+let enabled = true;
+try { enabled = localStorage.getItem('arena-sound') !== 'off'; } catch {}
 
-let ctx = null;
-let master = null;
+// Для входящего игрока между нажатием «Войти» и первым счётом всего 200 мс.
+// Получаем короткую запись заранее, контекст открываем только после жеста.
+async function download(name) {
+  try {
+    const response = await fetch('assets/audio/' + name + '.mp3');
+    if (response.ok) return await response.arrayBuffer();
+  } catch { /* Отсутствие одного файла не должно мешать бою. */ }
+}
 
-function ensure() {
-  if (!ctx) {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return null;
-    ctx = new AC();
-    master = ctx.createGain();
-    master.gain.value = 0.5;
-    master.connect(ctx.destination);
+const firstTick = enabled ? download('knock') : null;
+let tickReady;
+let generation = 0;
+
+async function load(name, data = download(name)) {
+  const bytes = await data;
+  if (!bytes) return;
+  try {
+    samples.set(name, await context.decodeAudioData(bytes));
+  } catch { /* Браузер не смог декодировать запись. */ }
+}
+
+export function unlock() {
+  if (!enabled) return;
+  if (!context) {
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (!Audio) return;
+    try {
+      context = new Audio({latencyHint: 'interactive'});
+      master = context.createGain();
+      master.gain.value = 0.8;
+      master.connect(context.destination);
+    } catch { return; }
+    tickReady = load('knock', firstTick ?? undefined);
+    for (const name of clips) load(name);
   }
-  if (ctx.state === 'suspended') ctx.resume();
-  return ctx;
+  if (context.state !== 'running') context.resume().catch(() => {});
 }
 
-// Вызывать на первый жест пользователя (требование мобильных браузеров).
-export function unlock() { ensure(); }
-
-function noiseBuffer(dur) {
-  const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
-  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-  const data = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
-  return buf;
+export function stopSounds() {
+  generation++;
+  for (const voice of playing) voice.stop();
+  playing.clear();
 }
 
-function env(gainNode, t0, peak, dur) {
-  const g = gainNode.gain;
-  g.setValueAtTime(0.0001, t0);
-  g.exponentialRampToValueAtTime(peak, t0 + 0.008);
-  g.exponentialRampToValueAtTime(0.0001, t0 + dur);
+export function bindSound(button) {
+  function sync() {
+    button.setAttribute('aria-pressed', String(enabled));
+    button.title = enabled ? 'Выключить звук' : 'Включить звук';
+    button.setAttribute('aria-label', button.title);
+  }
+  sync();
+  button.addEventListener('click', () => {
+    enabled = !enabled;
+    if (enabled) unlock(); else stopSounds();
+    try { localStorage.setItem('arena-sound', enabled ? 'on' : 'off'); } catch {}
+    sync();
+  });
 }
 
-function tone(freq0, freq1, dur, type, peak, when = 0) {
-  if (!ensure()) return;
-  const t0 = ctx.currentTime + when;
-  const osc = ctx.createOscillator();
-  const g = ctx.createGain();
-  osc.type = type;
-  osc.frequency.setValueAtTime(freq0, t0);
-  osc.frequency.exponentialRampToValueAtTime(Math.max(20, freq1), t0 + dur);
-  env(g, t0, peak, dur);
-  osc.connect(g).connect(master);
-  osc.start(t0);
-  osc.stop(t0 + dur + 0.05);
+function play(name, volume, speed=1, pan=0) {
+  const buffer = samples.get(name);
+  if (!enabled || !buffer || context.state !== 'running' || document.hidden) return;
+  const source = context.createBufferSource();
+  const gain = context.createGain();
+  source.buffer = buffer;
+  source.playbackRate.value = speed;
+  gain.gain.value = volume;
+  source.connect(gain);
+  if (pan && context.createStereoPanner) {
+    const node = context.createStereoPanner();
+    node.pan.value = pan;
+    gain.connect(node).connect(master);
+  } else gain.connect(master);
+  source.onended = () => playing.delete(source);
+  playing.add(source);
+  source.start();
 }
 
-function noise(dur, freq0, freq1, q, peak, when = 0) {
-  if (!ensure()) return;
-  const t0 = ctx.currentTime + when;
-  const src = ctx.createBufferSource();
-  src.buffer = noiseBuffer(dur);
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'bandpass';
-  filter.Q.value = q;
-  filter.frequency.setValueAtTime(freq0, t0);
-  filter.frequency.exponentialRampToValueAtTime(Math.max(40, freq1), t0 + dur);
-  const g = ctx.createGain();
-  env(g, t0, peak, dur);
-  src.connect(filter).connect(g).connect(master);
-  src.start(t0);
-}
-
+const vary = () => .96 + Math.random()*.08;
 export const sfx = {
-  // свист замаха/удара по воздуху
-  whoosh() {
-    noise(0.18, 2400, 500, 1.2, 0.5);
+  async count() {
+    if (!enabled || !tickReady) return;
+    const round = generation;
+    const deadline = performance.now() + 180;
+    await tickReady;
+    if (round === generation && performance.now() < deadline) play('knock', .54);
   },
-  // попадание: глухой удар + треск
-  hit() {
-    tone(190, 52, 0.22, 'sine', 0.9);
-    tone(300, 90, 0.1, 'triangle', 0.5);
-    noise(0.14, 1800, 300, 0.8, 0.7);
-  },
-  // нокаут — тяжелее и длиннее
-  ko() {
-    tone(150, 34, 0.5, 'sine', 1.0);
-    noise(0.3, 1200, 150, 0.7, 0.8);
-    tone(80, 30, 0.6, 'square', 0.25, 0.05);
-  },
-  // шаги обратного отсчёта и старт
-  count() { tone(560, 540, 0.12, 'square', 0.22); },
-  go() {
-    tone(880, 860, 0.3, 'square', 0.3);
-    tone(1320, 1300, 0.3, 'square', 0.15);
-  },
-  win() {
-    const notes = [523, 659, 784, 1046];
-    notes.forEach((f, i) => tone(f, f, 0.28, 'triangle', 0.4, i * 0.13));
-    notes.forEach((f, i) => tone(f * 2, f * 2, 0.2, 'sine', 0.12, i * 0.13));
-  },
-  lose() {
-    tone(220, 210, 0.4, 'sawtooth', 0.25);
-    tone(160, 110, 0.8, 'sawtooth', 0.3, 0.3);
-  },
+  go() { play('gong', .48); },
+  whoosh(i, pan) { play(i ? 'cleave' : 'sweep', .68, vary(), pan); },
+  step(i, pan) { play(i ? 'step1' : 'step0', .16, vary(), pan); },
+  hit(i, ko, pan) { play(ko ? 'finish' : 'cut' + i, 1, ko ? 1 : vary(), pan); },
+  result(win) { play(win ? 'victory' : 'defeat', .53); },
 };

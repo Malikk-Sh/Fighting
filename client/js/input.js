@@ -120,19 +120,17 @@ export class Input {
   // Круговой индикатор перезарядки на кнопке. cd — мс до готовности, total — полный кулдаун.
   updateCooldown(cd, total) {
     if (cd > 0) {
-      const done = 1 - cd / total; // доля готовности
+      const done = Math.max(0, 1 - cd / total); // доля готовности
       this.btn.classList.add('cooldown');
-      this.btn.classList.remove('ready-pulse');
       this.ring.style.background =
-        `conic-gradient(rgba(255,255,255,0.0) ${done}turn, rgba(10,4,2,0.72) ${done}turn 1turn)`;
+        `conic-gradient(#f8e1ae ${done}turn, #f8e1ae26 ${done}turn 1turn)`;
       this.label.textContent = (cd / 1000).toFixed(1);
     } else {
       if (this.btn.classList.contains('cooldown')) {
         this.btn.classList.remove('cooldown');
         this.ring.style.background = 'none';
-        this.label.textContent = ''; // кулак на кнопке говорит сам за себя
+        this.label.textContent = '';
       }
-      if (this.enabled) this.btn.classList.add('ready-pulse');
     }
   }
 }

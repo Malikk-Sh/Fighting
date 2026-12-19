@@ -14,9 +14,12 @@ async function image(src) {
 
 export async function loadSprites() {
   // Загрузка фона не задерживает появление бойцов.
-  Promise.all(['scene-a', 'scene-b'].map(name => image(`assets/bg/${name}.png`)))
-    .then(scenes => { bg.scenes = scenes; bg.ready = true; })
-    .catch(() => { bg.ready = false; });
+  ['ridge', 'shore'].forEach(async (name, i) => {
+    try {
+      bg.scenes[i] = await image('assets/bg/' + name + '.webp');
+      bg.ready = !!(bg.scenes[0] && bg.scenes[1]);
+    } catch { bg.scenes[i] = null; }
+  });
   try {
     sprites.chars = await Promise.all(['ronin', 'oni'].map(name => image(`assets/${name}/fighter.webp`)));
     sprites.ready = true;
@@ -26,7 +29,7 @@ export async function loadSprites() {
   return sprites.ready;
 }
 
-const SIZE = 1.045;
+export const SIZE = 1.045;
 
 export class SpriteFighter {
   constructor(idx) {
